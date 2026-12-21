@@ -1,0 +1,34 @@
+name: Notify Velin
+on:
+  push:
+    branches: [main]
+    paths: [latest.json]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Broadcast signed release
+        run: |
+          npm install --ignore-scripts --no-fund --no-audit mqtt@5.18.0
+          node <<'JS'
+          const mqtt=require('mqtt')
+          const base='https://raw.githubusercontent.com/nkkwwe/velin-updates/'+process.env.GITHUB_SHA+'/'
+          async function publish(){
+            const response=await fetch(base+'latest.json',{redirect:'error'})
+            if(!response.ok)throw Error('Missing release')
+            const bytes=Buffer.from(await response.arrayBuffer())
+            const {version,sha256}=JSON.parse(JSON.parse(bytes).payload)
+            if(!/^\d+\.\d+\.\d+$/.test(version)||bytes.length>12000)throw Error('Bad release')
+            const exe=await fetch(base+'Velin-Update-'+version+'-x64.exe')
+            if(!exe.ok||require('crypto').createHash('sha256').update(Buffer.from(await exe.arrayBuffer())).digest('hex')!==sha256)throw Error('Bad download')
+            const client=await mqtt.connectAsync('wss://broker.emqx.io:8084/mqtt',{reconnectPeriod:0,connectTimeout:12000})
+            try{
+              await client.publishAsync('velin/releases/5c645ad7211a/v1',bytes,{qos:1,retain:true})
+              console.log('Published',version)
+            }finally{await client.endAsync(true)}
+          }
+          publish().catch(e=>{console.error(e);process.exit(1)})
+          JS
